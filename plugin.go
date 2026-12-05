@@ -8,6 +8,14 @@ import (
 	"github.com/nicolasbonnici/gorest/plugin"
 )
 
+const modulePath = "github.com/nicolasbonnici/gorest-openapi"
+
+var (
+	_ plugin.Plugin           = (*OpenAPIPlugin)(nil)
+	_ plugin.EndpointSetup    = (*OpenAPIPlugin)(nil)
+	_ plugin.ManifestProvider = (*OpenAPIPlugin)(nil)
+)
+
 type OpenAPIPlugin struct {
 	paginationLimit    int
 	paginationMaxLimit int
@@ -28,59 +36,39 @@ func (p *OpenAPIPlugin) Name() string {
 	return "openapi"
 }
 
-func (p *OpenAPIPlugin) Initialize(cfg map[string]interface{}) error {
-	if dtosDir, ok := cfg["dtos_directory"].(string); ok {
-		p.dtosDirectory = dtosDir
+func (p *OpenAPIPlugin) Manifest() plugin.Manifest {
+	return plugin.Manifest{
+		Version: plugin.ModuleVersion(modulePath),
+		GoREST:  ">=0.8.0 <0.9.0",
+	}
+}
+
+func (p *OpenAPIPlugin) Initialize(raw map[string]any) error {
+	cfg, env, err := plugin.DecodeConfig[Config](raw)
+	if err != nil {
+		return err
 	}
 
-	if limit, ok := cfg["pagination_limit"].(int); ok {
-		p.paginationLimit = limit
-	}
-	if maxLimit, ok := cfg["pagination_max_limit"].(int); ok {
-		p.paginationMaxLimit = maxLimit
-	}
+	p.dtosDirectory = cfg.DTOsDirectory
+	p.paginationLimit = cfg.PaginationLimit
+	p.paginationMaxLimit = cfg.MaxPaginationLimit
+	p.title, p.version, p.description = cfg.Title, cfg.Version, cfg.Description
+	p.hideOnProduction = cfg.HideOnProduction
 
-	if registry, ok := cfg["plugin_registry"].(*plugin.PluginRegistry); ok {
-		p.pluginRegistry = registry
+	p.environment = cfg.Environment
+	if p.environment == "" && env.AppConfig != nil {
+		p.environment = env.AppConfig.Server.Environment
 	}
-
-	if title, ok := cfg["title"].(string); ok {
-		p.title = title
-	} else {
-		p.title = "GoREST API"
-	}
-	if version, ok := cfg["version"].(string); ok {
-		p.version = version
-	} else {
-		p.version = "1.0.0"
-	}
-	if description, ok := cfg["description"].(string); ok {
-		p.description = description
-	} else {
-		p.description = "Auto-generated REST API with full CRUD operations"
-	}
-
-	// Default to true to hide OpenAPI endpoints in production
-	p.hideOnProduction = true
-	if hide, ok := cfg["hide_on_production"].(bool); ok {
-		p.hideOnProduction = hide
-	}
-
-	// Get server environment (defaults to "development" if not set)
-	if env, ok := cfg["environment"].(string); ok {
-		p.environment = env
-	} else {
+	if p.environment == "" {
 		p.environment = "development"
 	}
 
-	return nil
-}
-
-// Handler returns a no-op middleware
-func (p *OpenAPIPlugin) Handler() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		return c.Next()
+	// The registry is a Go object, not configuration: the host passes it when
+	// it re-initializes this plugin after every other plugin has loaded.
+	if registry, ok := raw["plugin_registry"].(*plugin.PluginRegistry); ok {
+		p.pluginRegistry = registry
 	}
+	return nil
 }
 
 // SetupEndpoints implements the EndpointSetup interface
@@ -149,7 +137,7 @@ func (p *OpenAPIPlugin) SetupEndpoints(router fiber.Router) error {
 
 		raw, err := cache.bytes(serverURL, encoderFrom(c))
 		if err != nil {
-			return c.Status(500).JSON(fiber.Map{
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 				"error": fmt.Sprintf("Failed to generate OpenAPI spec: %v", err),
 			})
 		}
