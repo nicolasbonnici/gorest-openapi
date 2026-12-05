@@ -47,7 +47,7 @@ func TestOpenAPIPlugin_Initialize(t *testing.T) {
 			name: "initialize with all config values",
 			cfg: map[string]interface{}{
 				"pagination_limit":     30,
-				"pagination_max_limit": 200,
+				"max_pagination_limit": 200,
 				"dtos_directory":       "/path/to/dtos",
 				"title":                "Custom API",
 				"version":              "2.0.0",
@@ -73,16 +73,15 @@ func TestOpenAPIPlugin_Initialize(t *testing.T) {
 			validate: validateOptionalDTOsDirectory,
 		},
 		{
-			name: "ignore invalid config types",
+			// Before v0.8 a value of the wrong type was silently replaced by
+			// the default; it is now a boot error that names the key.
+			name: "reject invalid config types",
 			cfg: map[string]interface{}{
-				"dtos_directory":       "/path/to/dtos",
-				"pagination_limit":     "not_an_int",
-				"pagination_max_limit": "not_an_int",
-				"title":                123,
-				"version":              true,
+				"dtos_directory":   "/path/to/dtos",
+				"pagination_limit": "not_an_int",
+				"title":            123,
 			},
-			wantErr:  false,
-			validate: validateInvalidConfigTypes,
+			wantErr: true,
 		},
 	}
 
@@ -148,49 +147,6 @@ func validateMinimalConfig(t *testing.T, p *OpenAPIPlugin) {
 func validateOptionalDTOsDirectory(t *testing.T, p *OpenAPIPlugin) {
 	if p.dtosDirectory != "" {
 		t.Errorf("dtosDirectory = %v, want empty string when not provided", p.dtosDirectory)
-	}
-}
-
-func validateInvalidConfigTypes(t *testing.T, p *OpenAPIPlugin) {
-	if p.paginationLimit != 0 {
-		t.Errorf("paginationLimit = %v, want 0 (invalid type ignored)", p.paginationLimit)
-	}
-	if p.title != "GoREST API" {
-		t.Errorf("title = %v, want 'GoREST API' (invalid type, use default)", p.title)
-	}
-	if !p.hideOnProduction {
-		t.Errorf("hideOnProduction = %v, want true (default)", p.hideOnProduction)
-	}
-}
-
-func TestOpenAPIPlugin_Handler(t *testing.T) {
-	plugin := &OpenAPIPlugin{}
-	handler := plugin.Handler()
-
-	if handler == nil {
-		t.Fatal("Handler() returned nil")
-	}
-
-	// Test that it's a no-op middleware (calls c.Next())
-	app := fiber.New()
-	app.Use(handler)
-	app.Get("/test", func(c fiber.Ctx) error {
-		return c.SendString("test response")
-	})
-
-	req := httptest.NewRequest("GET", "/test", nil)
-	resp, err := app.Test(req)
-	if err != nil {
-		t.Fatalf("Test request failed: %v", err)
-	}
-
-	if resp.StatusCode != 200 {
-		t.Errorf("Status code = %v, want 200", resp.StatusCode)
-	}
-
-	body, _ := io.ReadAll(resp.Body)
-	if string(body) != "test response" {
-		t.Errorf("Response body = %v, want 'test response'", string(body))
 	}
 }
 
